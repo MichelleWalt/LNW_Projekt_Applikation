@@ -31,6 +31,121 @@ def teilstriche(maximum):                                                   # Li
 
 def zahl(wert): return format(wert, "g")                                    # Zahl ohne unnötige Nullen anzeigen (4.0 -> 4)
 
+# ==============================================================================
+# EINSTELLUNGEN
+# ==============================================================================
+# KI-Einsatz: Generierung und Anpassung der Einstellungen und Hilfsfunktionen.
+# KI-Quelle: ChatGPT und Claude (projektweit eingesetzt).
+# Beispielprompt (sinngemäss rekonstruiert):
+# Strukturiere die Variablen und Einstellungen übersichtlich
+# und gestalte die Parameter flexibel anpassbar.
+
+FPS, ZIEL_DAUER = 60, 12                                                    # Bilder pro Sekunde / angestrebte Animationsdauer in Sekunden
+zeit, laeuft, loesung_zeigen, aktiver_regler, meldung = 0, False, False, None, ""  # Startzustand (Zeit, Pause, Lösung aus, kein Regler, keine Meldung)
+blau, gruen, rot = (40, 90, 210), (30, 150, 60), (215, 50, 50)              # Farben für Läufer A, Läufer B und den Einholpunkt
+orange, lila, tuerkis = (225, 140, 0), (140, 60, 190), (0, 140, 150)       # Farben für Vorsprung s0, Tempo v und Zeit t
+regler_start, regler_ende = 270, 600                                        # x-Bereich der Regler-Linien
+
+regler = [                                                                  # Einstellungen der drei Schieberegler
+    {"text": "Tempo Läufer A (m/s)", "y": 695, "min": 1, "max": 8, "wert": 4.4, "schritt": 0.1, "farbe": blau},
+    {"text": "Tempo Läufer B (m/s)", "y": 750, "min": 1, "max": 8, "wert": 3.1, "schritt": 0.1, "farbe": gruen},
+    {"text": "Vorsprung B (m)",      "y": 805, "min": 0, "max": 30, "wert": 14, "schritt": 1, "farbe": orange},
+]
+bahn = {"x": 160, "breite": 780, "y_a": 145, "y_b": 220}                    # Laufbahn: Start-x, Länge, Fusslinie von A und B
+diagramm = {"x": 90, "y": 600, "breite": 510, "hoehe": 245}                 # Diagramm: Ursprung unten links und Grösse
+button_start, button_reset, button_loesung = (790, 667, 170, 48), (790, 725, 170, 48), (790, 783, 170, 48)  # Buttons (x, y, Breite, Höhe)
+
+def tempo_a(): return regler[0]["wert"]                                     # Aktuelles Tempo von A
+def tempo_b(): return regler[1]["wert"]                                     # Aktuelles Tempo von B
+def vorsprung_b(): return regler[2]["wert"]                                 # Aktueller Vorsprung von B
+def treffpunkt(): return einholpunkt(tempo_a(), tempo_b(), vorsprung_b())   # Aktueller Einholpunkt (oder None)
+
+def sichtbar():                                                             # Soll der Einholpunkt angezeigt werden?
+    p = treffpunkt()                                                        # Treffpunkt holen
+    return p is not None and (loesung_zeigen or zeit >= p[0])               # Ja, wenn Lösung an ODER Punkt schon erreicht
+
+def max_zeit():                                                             # Wie weit geht die Zeitachse?
+    p = treffpunkt()                                                        # Treffpunkt holen
+    return 20 if p is None or p[0] == 0 else achsen_maximum(max(p[0] * 1.4, 5))  # Ohne positiven Treffzeitpunkt 20 s, sonst 40 % Zuschlag (mind. 5 s), aufgerundet
+
+def max_strecke():                                                          # Wie weit geht die Streckenachse?
+    t = max_zeit()                                                          # Ende der Zeitachse
+    return achsen_maximum(max(strecke(t, tempo_a()), strecke(t, tempo_b(), vorsprung_b())))  # Wer am weitesten kommt, schön aufgerundet
+
+def zeitraffer(): return max(1, round(max_zeit() / ZIEL_DAUER))             # Berechnet einen ganzzahligen Zeitraffer anhand der Zieldauer
+
+# ==============================================================================
+# STEUERUNG, LOGIK & INTERAKTION
+# ==============================================================================
+# KI-Einsatz: Generierung und Überarbeitung der Zeit-, Maus- und Tastatursteuerung.
+# KI-Quelle: ChatGPT und Claude (projektweit eingesetzt).
+# Beispielprompt (sinngemäss rekonstruiert):
+# Erstelle und optimiere die Steuerung der Simulation mit
+# Start, Pause, Reset, Schiebereglern und Tastaturbedienung.
+
+def setup():                                                                # Wird einmal beim Programmstart ausgeführt
+    py5.size(1000, 850)                                                     # Fenstergrösse in Pixeln
+    py5.frame_rate(FPS)                                                     # Bilder pro Sekunde
+
+def zeit_weiterzaehlen():                                                   # Lässt die Zeit weiterlaufen
+    global zeit, laeuft, meldung                                            # Diese globalen Variablen werden verändert
+    if not laeuft: return                                                   # Bei Pause nichts tun
+    neue_zeit = zeit + zeitraffer() / FPS                                   # Nächster Zeitpunkt (inkl. Zeitraffer)
+    p = treffpunkt()                                                        # Wo ist der Treffpunkt?
+    if p is not None and zeit < p[0] <= neue_zeit:                          # Treffpunkt wird genau jetzt erreicht:
+        zeit, laeuft = p[0], False                                          # Zeit genau auf Treffpunkt setzen und stoppen
+        meldung = f"A holt B nach {p[0]:.1f} s bei {p[1]:.1f} m ein!"       # Meldung mit Treffzeit und Treffstrecke erstellen
+    elif neue_zeit >= max_zeit():                                           # Ende des Diagramms erreicht:
+        zeit, laeuft = max_zeit(), False                                    # Am Ende stehen bleiben und stoppen
+        if p is None: meldung = "A ist nicht schneller als B - A holt B nie ein."  # Meldung, wenn A zu langsam ist
+    else: zeit = neue_zeit                                                  # Sonst: neue Zeit übernehmen
+
+def regler_unter_maus():                                                    # Welcher Regler liegt unter der Maus?
+    for r in regler:                                                        # Alle Regler durchgehen
+        if abs(py5.mouse_y - r["y"]) < 15 and regler_start - 15 < py5.mouse_x < regler_ende + 15: return r  # Maus nahe an der Linie -> gefunden
+    return None                                                             # Keinen gefunden
+
+def regler_setzen(r):                                                       # Verändert den Reglerwert beim Ziehen
+    global zeit, meldung                                                    # Zeit und Meldung werden verändert
+    roh = py5.remap(py5.constrain(py5.mouse_x, regler_start, regler_ende), regler_start, regler_ende, r["min"], r["max"])  # Pixel -> Zahlenwert
+    neuer_wert = round(round(roh / r["schritt"]) * r["schritt"], 2)         # Auf die Schrittweite runden (z. B. 0.1)
+    if neuer_wert != r["wert"]: r["wert"], zeit, meldung = neuer_wert, 0, ""  # Neuer Wert -> Animation auf 0, Meldung löschen
+
+def ist_ueber(button):                                                      # Liegt die Maus über dem Button?
+    x, y, b, h = button                                                     # Button-Koordinaten entpacken
+    return x < py5.mouse_x < x + b and y < py5.mouse_y < y + h              # Wahr, wenn Maus im Rechteck ist
+
+def start_pause():                                                          # Start/Pause-Button
+    global laeuft, zeit, meldung                                            # Diese globalen Variablen werden verändert
+    if laeuft: laeuft = False; return                                       # Läuft es -> Pause
+    if zeit >= max_zeit(): zeit = 0                                         # Am Ende der Zeitachse -> von vorne beginnen
+    meldung, laeuft = "", True                                              # Meldung löschen und Animation starten
+
+def zuruecksetzen():                                                        # Reset-Button
+    global laeuft, zeit, meldung                                            # Diese globalen Variablen werden verändert
+    zeit, laeuft, meldung = 0, False, ""                                    # Alles auf Anfang setzen
+
+def mouse_pressed():                                                        # Wird beim Mausklick aufgerufen
+    global loesung_zeigen, aktiver_regler                                   # Diese globalen Variablen werden verändert
+    if ist_ueber(button_start): start_pause()                               # Start/Pause gedrückt?
+    elif ist_ueber(button_reset): zuruecksetzen()                           # Zurücksetzen gedrückt?
+    elif ist_ueber(button_loesung): loesung_zeigen = not loesung_zeigen     # Lösung ein-/ausschalten
+    elif not laeuft:                                                        # Regler nur verstellbar, wenn pausiert:
+        aktiver_regler = regler_unter_maus()                                # Welcher Regler wurde angeklickt?
+        if aktiver_regler: regler_setzen(aktiver_regler)                    # Wert direkt anpassen
+
+def mouse_dragged():                                                        # Wird beim Ziehen mit gedrückter Maus aufgerufen
+    if aktiver_regler and not laeuft: regler_setzen(aktiver_regler)         # Gefassten Regler laufend anpassen
+
+def mouse_released():                                                       # Wird beim Loslassen der Maus aufgerufen
+    global aktiver_regler                                                   # Globale Variable wird verändert
+    aktiver_regler = None                                                   # Regler loslassen
+
+def key_pressed():                                                          # Wird bei Tastendruck aufgerufen
+    global loesung_zeigen                                                   # Globale Variable wird verändert
+    if py5.key == " ": start_pause()                                        # Leertaste = Start/Pause
+    elif py5.key == "r": zuruecksetzen()                                    # r = Zurücksetzen
+    elif py5.key == "l": loesung_zeigen = not loesung_zeigen                # l = Lösung zeigen
 
 # ---------- Weg-Zeit-Diagramm ----------
 # KI-Einsatz: Generierung der Diagramm- und Schnittpunktdarstellung.
@@ -116,3 +231,44 @@ def formeln_zeichnen():                                                         
     elif treffpunkt() is None: schrift("A ist nicht schneller -> kein Einholen", x, 622, 14, rot)                                                               # A zu langsam
     else: schrift("Tipp: Wann sind beide gleich weit?", x, 622, 14, 120)                                                                                        # Denkanstoss, solange Lösung verborgen
     if zeitraffer() > 1: schrift(f"Zeitraffer x{zeitraffer()}", 625, 345, 12, 120, "r")                                                                         # Hinweis oben rechts im Diagramm
+
+    # ---------- Regler und Buttons ----------
+    # KI-Einsatz: Generierung der grafischen Bedienelemente.
+    # KI-Quelle: ChatGPT und Claude (projektweit eingesetzt).
+    # Beispielprompt (sinngemäss rekonstruiert):
+    # Gestalte Schieberegler und Buttons mit verständlichen
+    # Beschriftungen und einer Anzeige ihres aktuellen Zustands.
+
+    def steuerung_zeichnen():  # Zeichnet den unteren Bereich
+        karte(20, 655, 960, 180)  # Weisse Karte als Hintergrund
+        for r in regler: regler_zeichnen(r)  # Alle Regler zeichnen
+        start = "Pause" if laeuft else "Nochmals" if zeit >= max_zeit() else "Weiter" if zeit > 0 else "Start"  # Passende Beschriftung
+        button_zeichnen(button_start, start, (70, 170, 90))  # Start/Pause-Button
+        button_zeichnen(button_reset, "Zurücksetzen", (200, 200, 200))  # Reset-Button
+        button_zeichnen(button_loesung, "Lösung verbergen" if loesung_zeigen else "Lösung zeigen",
+                        (240, 190, 190))  # Lösungs-Button
+
+    def regler_zeichnen(r):  # Zeichnet einen Schieberegler
+        grau, pos = (170 if laeuft else 30), py5.remap(r["wert"], r["min"], r["max"], regler_start,
+                                                       regler_ende)  # Textfarbe und Knopf-Position
+        schrift(r["text"], 40, r["y"] + 5, 16, grau)  # Beschriftung
+        py5.stroke_weight(6);
+        py5.stroke(220);
+        py5.line(regler_start, r["y"], regler_ende, r["y"])  # Graue Führungslinie
+        py5.stroke(*((200, 200, 200) if laeuft else r["farbe"]));
+        py5.line(regler_start, r["y"], pos, r["y"])  # Farbiger Teil bis zum Knopf
+        py5.no_stroke();
+        py5.fill(*((190, 190, 190) if laeuft else r["farbe"]));
+        py5.circle(pos, r["y"], 24)  # Runder Knopf
+        schrift(zahl(r["wert"]), 620, r["y"] + 6, 18, grau)  # Zahlenwert rechts daneben
+        if laeuft and r is regler[0]: schrift("Zum Ändern zuerst pausieren", regler_start, r["y"] - 16, 13,
+                                              150)  # Hinweis, wenn gesperrt
+
+    def button_zeichnen(button, text, farbe):  # Zeichnet einen Button
+        x, y, b, h = button  # Koordinaten entpacken
+        py5.no_stroke();
+        py5.fill(*[max(0, f - 25) for f in farbe] if ist_ueber(button) else farbe)  # Beim Hovern dunkler
+        py5.rect(x, y, b, h, 10)  # Rechteck mit runden Ecken
+        schrift(text, x + b / 2, y + h / 2 + 6, 17, 30, "c")  # Text mittig
+
+    py5.run_sketch()  # Startet das py5-Fenster
